@@ -171,6 +171,31 @@ JS_STATE = r"""
 })()
 """
 
+JS_AUTOFILL_LOGIN_STATE = r"""
+(() => {
+  const pw = document.querySelector('input[type="password"]');
+  const hasPw = !!pw;
+  const pwFilled = !!(pw && pw.value && pw.value.length > 0);
+  const submit = Array.from(document.querySelectorAll('button, [role="button"], input[type="submit"]'))
+    .find(e => e.offsetParent && /sign in|log in/i.test((e.innerText || e.value || e.getAttribute('aria-label') || '').trim()));
+  return JSON.stringify({
+    hasPasswordField: hasPw,
+    passwordFieldFilled: pwFilled,
+    hasSubmitButton: !!submit
+  });
+})()
+"""
+
+JS_CLICK_SIGNIN = r"""
+(() => {
+  const submit = Array.from(document.querySelectorAll('button, [role="button"], input[type="submit"]'))
+    .find(e => e.offsetParent && /sign in|log in/i.test((e.innerText || e.value || e.getAttribute('aria-label') || '').trim()));
+  if (!submit) return JSON.stringify({clicked: false});
+  submit.click();
+  return JSON.stringify({clicked: true});
+})()
+"""
+
 JS_CLICK_SUBJECT = r"""
 (() => {
   const needle = %s.toLowerCase();
@@ -321,15 +346,49 @@ def open_session(url):
     return s, tab
 
 
+def attempt_autofill_login(session, tab):
+    """Click Sign in when Chrome has already autofilled the saved password.
+
+    Only ever inspects/prints booleans (field present, field non-empty,
+    button present) — never the field value itself. The raw navigate/
+    javascript_tool response text must never be printed on a login page:
+    openchrome's own visualSummary echoes live DOM input values, including
+    password fields, in plain text. That is the actual leak vector, not the
+    encrypted Login Data sqlite store.
+    """
+    state_raw = js(session, tab, JS_AUTOFILL_LOGIN_STATE)
+    state = first_json_object(state_raw) or {}
+    if not state.get("hasPasswordField"):
+        return False, "no password field found"
+    if not state.get("passwordFieldFilled"):
+        return False, "password field is empty (no saved autofill for this site/profile)"
+    if not state.get("hasSubmitButton"):
+        return False, "no sign-in button found"
+    click_raw = js(session, tab, JS_CLICK_SIGNIN)
+    click = first_json_object(click_raw) or {}
+    if not click.get("clicked"):
+        return False, "sign-in button click failed"
+    time.sleep(3)
+    return True, "clicked sign-in using autofilled credential"
+
+
 def wait_ready(session, tab, wait):
     deadline = time.time() + wait
     last = None
+    tried_autofill = False
     while time.time() < deadline:
         raw = js(session, tab, JS_STATE)
         last = first_json_object(raw) or {"raw": raw[:200]}
         if last.get("login"):
+            if not tried_autofill:
+                tried_autofill = True
+                ok, reason = attempt_autofill_login(session, tab)
+                sys.stderr.write(f"autofill login attempt: {reason}\n")
+                if ok:
+                    continue
             sys.stderr.write(
-                "login page is showing. Ask the user to click Sign in in the "
+                "login page is showing and no usable saved credential was found. "
+                "Ask the user to click Sign in in the visible window. "
                 "Do not type the password in chat.\n"
             )
             sys.exit(3)
@@ -408,6 +467,11 @@ def cmd_open(args):
 def cmd_compose(args):
     s, tab = open_session(args.url)
     wait_ready(s, tab, args.wait)
+    opened = js(s, tab, JS_OPEN_COMPOSER)
+    sys.stderr.write(f"composer: {opened[:80]}\n")
+    if "CLICKED" not in opened and "ALREADY OPEN" not in opened:
+        sys.stderr.write("compose button not found\n")
+        sys.exit(4)
     last = None
     deadline = time.time() + args.wait
     while time.time() < deadline:

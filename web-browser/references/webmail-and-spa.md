@@ -30,7 +30,7 @@ python3 "$SKILL/scripts/proton-mail.py" compose \
     --to someone@example.com --subject "Subject" --body "Body" --send
 ```
 
-Do not stop the daemon between these commands. Stopping headed Chrome drops the Proton session. The next chat will show the sign-in page with the password already filled. That is autofill, not a live session. Ask the user to click sign in once, then leave the daemon up.
+Do not stop the daemon between these commands. Stopping headed Chrome drops the Proton session. The next chat will show the sign-in page with the password already filled. `proton-mail.py` clicks Sign in itself using that autofilled password (booleans only, never the value) before falling back to asking the user. Leave the daemon up once signed in.
 
 The `stop` command is now more robust and will clean up stray processes that previously caused "port 3199 is occupied but the openchrome health check failed".
 
@@ -38,7 +38,7 @@ The `stop` command is now more robust and will clean up stray processes that pre
 
 1. Start headed. Confirm `status` shows `chrome.connected: true` (or `ready: true`).
 2. Run `proton-mail.py inbox`.
-3. If stderr says the login page is showing, stop. Ask the user to click sign in in the visible window. Do not type the password in chat.
+3. If the sign-in page is showing, `proton-mail.py` tries the autofill click-through itself first (stderr reports `autofill login attempt: ...`). If stderr instead says no usable saved credential was found, stop and ask the user to click sign in in the visible window. Do not type the password in chat, and do not print the raw `navigate`/`javascript_tool` response text on a login page — openchrome's `visualSummary` echoes live password field values.
 4. Run `inbox` again. The helper waits until rows appear and the decrypt banner is gone.
 5. If rows are still missing, raise `--wait`. Twelve seconds is the default because Proton decrypts locally.
 

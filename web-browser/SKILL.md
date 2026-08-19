@@ -50,7 +50,13 @@ Use for Proton Mail, any login, 2FA, or a site that already has cookies in the s
 
 This launches visible Chrome with `--user-data-dir "$HOME/.openchrome/profile"`. That directory is the only login store. It is not daily Chrome. Saved passwords may appear on the Proton sign-in page even when the Proton session cookie is gone. Leave this daemon running across chat sessions so the login survives. Do not stop it after each command.
 
-If a login page appears: ask the user to click the sign-in button in the visible window. Do not type credentials in chat. After they confirm, run the same command again.
+This profile is deliberately provisioned for agent use: its saved Chrome passwords are meant to be usable non-interactively. The security boundary is that the agent must never see a plaintext secret in its own context, not that the agent avoids the saved password entirely. `proton-mail.py` acts on this: when it lands on the sign-in page it checks (booleans only — field present, field non-empty, button present) whether Chrome has already autofilled the saved password, and if so clicks Sign in itself. It never reads or prints the password value.
+
+If that autofill click-through fails (no saved password for this site, or no submit button found), only then ask the user to click the sign-in button in the visible window. Do not type credentials in chat.
+
+### Leak vector: do not print raw navigate/javascript_tool output on a login page
+
+openchrome's `navigate` tool result includes a `visualSummary` field that echoes live DOM form values, including `<input type="password">` values, in plain text. This is not the encrypted `Login Data` sqlite store leaking — it is the browser's own autofill rendering the secret into the DOM, then the tool's accessibility summary reporting it. Never `print()` or otherwise surface the raw text of a `navigate` or `javascript_tool` call made while a login page is showing. Only compute and print booleans/counts/hostnames from JS, the way `attempt_autofill_login` in `proton-mail.py` does. If a secret ever appears in a tool result you read, treat it as compromised and tell the user to rotate it — it has already left the machine into chat/telemetry the same as if it were typed.
 
 ### Headless — public pages only
 
@@ -94,7 +100,7 @@ Authenticated page or Proton Mail:
 
 1. `"$HOME/.agents/skills/web-browser/scripts/openchrome-daemon.sh" start headed` — must print `profile: $HOME/.openchrome/profile` and `chrome.connected: true` (or use `status`)
 2. `python3 "$HOME/.agents/skills/web-browser/scripts/proton-mail.py" inbox` or `oc-session.py` on the target URL
-3. if a login page appears, stop and ask the user to click sign in. Run the same command again after they confirm.
+3. if a login page appears, `proton-mail.py` tries the autofilled-password click-through itself first. Only if that fails (stderr says no saved credential was found) ask the user to click sign in, then run the same command again.
 
 The `status` command now shows readiness. The helpers reject a daemon with `chrome.connected: false` or reconnecting. Leave the headed daemon running. Stopping it drops the Proton session.
 
@@ -104,7 +110,7 @@ The `status` command now shows readiness. The helpers reject a daemon with `chro
 
 Cause: Chrome found saved passwords in `$HOME/.openchrome/profile`, but the Proton session cookie is gone. Common reasons: the previous chat ran `stop`, started headless, or launched Chrome without `--user-data-dir "$HOME/.openchrome/profile"`.
 
-Fix: start headed, ask the user to click sign in once, then leave the daemon running. Do not treat autofill as proof that the session is alive.
+Fix: run the command again. `proton-mail.py` clicks Sign in itself using the autofilled password (it only checks booleans, never reads the value). If stderr says no saved credential was found, then ask the user to click sign in once, and leave the daemon running afterward. Do not treat a filled password field alone as proof that the session is alive — the click still has to happen.
 
 ### Daemon already running in the other mode or port 3199 occupied
 
