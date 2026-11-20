@@ -26,8 +26,6 @@ DNS write: a short-lived Account API token with DNS Write on the zones. A Pages 
 
 Pages custom domains via API: `POST /accounts/{CLOUDFLARE_ACCOUNT_ID}/pages/projects/{name}/domains`. Apex hosting requires this account to own the zone (CNAME flattening). For an apex-canonical site, do not move the canonical host to `www`. Hostname status stays `CNAME record not set` until `@` CNAMEs to `{project}.pages.dev`, so that status cannot be the gate.
 
-Registrar nameservers and the cutover order: [access-godaddy](../access-godaddy/SKILL.md).
-
 ## Flip to Pages
 
 Send the proxied apex CNAME only after the certificate pack is active. A minute of HTTP 522 while the hostname still says pending is normal. The done check is the live HTTPS `<title>`. If 522 continues, put the DNS-only origin address back. A DNS-only CNAME to `{project}.pages.dev` does not restore the browser. Do not revert the nameservers.
