@@ -55,8 +55,8 @@ If the body is empty, decrypt is still running or the click missed. Quote the st
 ## Search, draft, send
 
 - `search` opens all-mail with `#keyword=`. It lists matching rows. It does not open a message.
-- `compose` without `--send` fills to, subject, and body and leaves the draft open.
-- `compose --send` clicks send after the fields are filled. Confirm the recipient with the user before `--send`.
+- `compose` without `--send` fills to, subject, and body and leaves the draft open. Proton's "to" field is a chip/pill input: `compose` sets the value and then dispatches Enter to commit it to a chip, retrying since the chip render is async. If the recipient still shows as `(No Recipient)` in Drafts, the chip did not commit — do not assume `ok: true` means the recipient was accepted.
+- `compose --send` clicks send after the fields are filled, then confirms delivery by checking the Sent folder for the exact subject before reporting `action: "sent"`. A closed composer and no error toast are not proof of delivery — Proton can accept the click, close the composer, then asynchronously bounce the message back to Drafts with no visible toast. If `compose --send` exits with "send not confirmed", check Drafts before resending; do not retry blindly, since retrying a stuck draft could eventually produce a duplicate send once the underlying issue clears.
 
 ## Non-mail SPAs
 

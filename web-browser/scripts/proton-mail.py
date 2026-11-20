@@ -281,7 +281,25 @@ JS_COMPOSE = r"""
   const subjectEl = document.querySelector(
     'input[data-testid="composer:subject"], input[placeholder*="Subject" i], input[id*="subject"]'
   );
-  if (to && !setValue(toEl, to)) return JSON.stringify({ok: false, error: 'to field not found'});
+
+  // Proton's "to" field is a chip/pill input: setting the value alone never
+  // commits a recipient, it just leaves typed text sitting uncommitted. Enter
+  // must be dispatched to turn it into a chip, and the chip render is async
+  // relative to this call, so this can take more than one retry.
+  const chipCommitted = () => Array.from(document.querySelectorAll('.composer-addresses-item'))
+    .some(el => (el.innerText || '').includes(to));
+  const toReady = !to || chipCommitted();
+  if (to && !toReady) {
+    if (!toEl) return JSON.stringify({ok: false, error: 'to field not found'});
+    if (toEl.value !== to) {
+      setValue(toEl, to);
+      for (const type of ['keydown', 'keypress', 'keyup']) {
+        toEl.dispatchEvent(new KeyboardEvent(type, {bubbles: true, cancelable: true, key: 'Enter', code: 'Enter', keyCode: 13, which: 13}));
+      }
+    }
+    return JSON.stringify({ok: false, error: 'recipient chip not committed yet, retrying'});
+  }
+
   if (subject && !setValue(subjectEl, subject)) return JSON.stringify({ok: false, error: 'subject field not found'});
 
   let bodySet = false;
@@ -315,9 +333,20 @@ JS_COMPOSE = r"""
     const sent = clickText(/^send$/i) || document.querySelector('[data-testid="composer:send-button"]');
     if (sent && sent.click) sent.click();
     if (!sent) return JSON.stringify({ok: false, error: 'send button not found'});
-    return JSON.stringify({ok: true, action: 'sent', href: location.href});
+    return JSON.stringify({ok: true, action: 'send-clicked', href: location.href});
   }
   return JSON.stringify({ok: true, action: 'drafted', href: location.href});
+})()
+"""
+
+JS_CHECK_SENT = r"""
+(() => {
+  const composerOpen = !!document.querySelector('[data-testid="composer:to"], .composer, [data-testid^="composer"]');
+  const errorToast = Array.from(document.querySelectorAll('[role="alert"], [class*="notification" i]'))
+    .filter(e => e.offsetParent)
+    .map(e => (e.innerText || '').trim())
+    .find(t => /error|invalid|failed|does not exist|could not/i.test(t));
+  return JSON.stringify({composerOpen, errorToast: errorToast || null});
 })()
 """
 
@@ -464,6 +493,26 @@ def cmd_open(args):
     print("\n\n".join(parts)[: args.max_chars])
 
 
+def confirm_sent(session, tab, subject, attempts=6, wait_between=2):
+    """Verify a message actually reached Sent, not just that Send was clicked.
+
+    A closed composer and no error toast are not proof of delivery: Proton
+    can accept the click, close the composer, then asynchronously bounce the
+    message back to Drafts with no toast inside a short wait window. Check
+    the Sent folder itself, and fail closed (not sent) if the subject never
+    shows up there within the retry budget, even if it also isn't in Drafts.
+    """
+    for _ in range(attempts):
+        time.sleep(wait_between)
+        nav_text = session.texts(session.tool("navigate", {"url": "https://mail.proton.me/u/1/sent"}))
+        tab_now = extract_tab_id(nav_text) or tab
+        state = first_json_object(js(session, tab_now, JS_STATE)) or {}
+        subjects_text = " ".join(state.get("subjects") or [])
+        if subject in subjects_text:
+            return True, "found in Sent"
+    return False, "subject not found in Sent after waiting; check Drafts before resending"
+
+
 def cmd_compose(args):
     s, tab = open_session(args.url)
     wait_ready(s, tab, args.wait)
@@ -484,6 +533,17 @@ def cmd_compose(args):
         raw = js(s, tab, code)
         last = first_json_object(raw) or {"ok": False, "error": raw[:200]}
         if last.get("ok"):
+            if last.get("action") == "send-clicked":
+                check = first_json_object(js(s, tab, JS_CHECK_SENT)) or {}
+                if check.get("errorToast"):
+                    sys.stderr.write(f"send rejected: {check['errorToast']}\n")
+                    sys.exit(4)
+                confirmed, detail = confirm_sent(s, tab, args.subject)
+                if not confirmed:
+                    sys.stderr.write(f"send not confirmed: {detail}\n")
+                    sys.exit(4)
+                last["action"] = "sent"
+                last["verified"] = detail
             print(json.dumps(last, indent=2))
             return
         time.sleep(1)
