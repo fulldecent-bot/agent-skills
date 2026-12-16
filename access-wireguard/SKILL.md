@@ -36,6 +36,17 @@ Run `scripts/wireguard.py` beside this skill by absolute path, with the project 
 | `wireguard.py exec -- COMMAND [ARG ...]` | Run one command inside the namespace, as the calling user. |
 | `wireguard.py down` | Delete the namespace and its tunnel. Already down is not an error. |
 
+After `up`, run a command through the tunnel with `exec`. Put `--` before the command:
+
+```sh
+SKILL="$HOME/.agents/skills/access-wireguard"
+python3 "$SKILL/scripts/wireguard.py" up
+python3 "$SKILL/scripts/wireguard.py" exec -- curl -s https://ipinfo.io
+python3 "$SKILL/scripts/wireguard.py" exec -- python3 fetch.py --out data.json
+```
+
+The command runs in the current working directory, as the calling user. Without the script, `sudo ip netns exec vpn sudo -u "$USER" curl -s https://ipinfo.io` does the same thing for the default namespace.
+
 `up` runs `wg-quick strip` on the config, creates the WireGuard link in the host namespace, applies the stripped config, and moves the link into the namespace. It then adds every `Address`, including IPv6, brings the link up, routes every `AllowedIPs` entry through it, and writes every `DNS` entry to `/etc/netns/<namespace>/resolv.conf`. The interface name is the config file name without `.conf`, or `wg0` when that name is not valid.
 
 `PreUp`, `PostUp`, `PreDown`, `PostDown`, `Table`, and `FwMark` are not applied. The namespace has no other route, so policy routing is not needed.
