@@ -36,16 +36,21 @@ Run `scripts/wireguard.py` beside this skill by absolute path, with the project 
 | `wireguard.py exec -- COMMAND [ARG ...]` | Run one command inside the namespace, as the calling user. |
 | `wireguard.py down` | Delete the namespace and its tunnel. Already down is not an error. |
 
-After `up`, run a command through the tunnel with `exec`. Put `--` before the command:
+### Lifecycle
+
+1. `up` once. It is a prerequisite for `exec` and `check`. Run it again any time. It does nothing when the tunnel is already up, so a script can always start with `up`.
+2. `exec` as many times as needed. Each call reuses the running tunnel. `exec` never starts the tunnel. When the tunnel is down, `exec` exits 1 with `<iface> is down in netns <namespace>; run up first` and does not run the command, so the command never leaves over the host connection.
+3. `down` when finished. The tunnel otherwise lasts until a reboot.
 
 ```sh
 SKILL="$HOME/.agents/skills/access-wireguard"
 python3 "$SKILL/scripts/wireguard.py" up
 python3 "$SKILL/scripts/wireguard.py" exec -- curl -s https://ipinfo.io
 python3 "$SKILL/scripts/wireguard.py" exec -- python3 fetch.py --out data.json
+python3 "$SKILL/scripts/wireguard.py" down
 ```
 
-The command runs in the current working directory, as the calling user. Without the script, `sudo ip netns exec vpn sudo -u "$USER" curl -s https://ipinfo.io` does the same thing for the default namespace.
+`exec` runs the command in the current working directory, as the calling user, and returns the command's exit code. Put `--` before the command. Without the script, `sudo ip netns exec vpn sudo -u "$USER" curl -s https://ipinfo.io` does the same for the default namespace, with no down check.
 
 `up` runs `wg-quick strip` on the config, creates the WireGuard link in the host namespace, applies the stripped config, and moves the link into the namespace. It then adds every `Address`, including IPv6, brings the link up, routes every `AllowedIPs` entry through it, and writes every `DNS` entry to `/etc/netns/<namespace>/resolv.conf`. The interface name is the config file name without `.conf`, or `wg0` when that name is not valid.
 
@@ -64,4 +69,3 @@ public IP changed
 
 Exit 0 means a handshake happened and the tunnel IP differs from the direct IP. `handshake none`, `tunnel unreachable`, or `public IP unchanged` exit 1. A split-tunnel config that does not route `ipinfo.io` reports `public IP unchanged`.
 
-The namespace and tunnel last until `down` or a reboot.
